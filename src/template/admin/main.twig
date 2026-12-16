@@ -1,0 +1,136 @@
+{#
+  CloudflareCache の設定画面。
+  保存は本体の ACMS_POST_Config に任せる（保存するキーは config[] で宣言する）。
+  API Token / Zone ID は .env に置くため、この画面では扱わない。
+
+  TODO（次の実装段階）:
+    - 緊急パージボタン（このサイトのホスト名のみ・確認ダイアログ・管理者限定・CSRF）
+    - 「未反映のパージがあります」の表示（docs/requirements.md 4.3 / 4.4）
+#}
+{% set config = acms_config({ blogId: BID }) %}
+
+<header>
+  <div>
+    @include("/admin/topicpath.html")
+  </div>
+  <div>
+    <h1 class="acms-admin-admin-title js-dialog-title">
+      Cloudflare Cache 設定
+    </h1>
+  </div>
+</header>
+
+{% if config.saved %}
+<div role="alert" class="acms-admin-alert acms-admin-alert-info acms-admin-alert-icon">
+  <span class="acms-admin-icon acms-admin-icon-news acms-admin-alert-icon-before" aria-hidden="true"></span>
+  Cloudflare Cache 設定を保存しました
+  <button
+    type="button"
+    class="js-acms-alert-close acms-admin-alert-icon-after acms-admin-margin-right-mini"
+    aria-label="アラートを閉じる"
+  >
+    ×
+  </button>
+</div>
+{% endif %}
+
+<form action="" method="post" class="acms-admin-form">
+  <div class="js-acms_fix_marker acms_fix_bg">
+    <div class="acms_fix_bg_index">
+      <button
+        type="submit"
+        name="ACMS_POST_Config"
+        class="acms-admin-btn-admin acms-admin-btn-admin-primary acms-admin-btn-admin-save js-saving-splash"
+      >
+        保存
+      </button>
+    </div>
+  </div>
+
+  <section>
+    <h2 class="acms-admin-admin-title2">自動パージ</h2>
+    <div class="acms-admin-stack acms-admin-flex-column acms-admin-align-items-stretch" style="--acms-admin-stack-spacing: 1rem;">
+      <div class="acms-admin-cssgrid">
+        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-2">
+          <label for="cloudflare_cache_mode" class="acms-admin-col-form-label">自動パージ</label>
+        </div>
+        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-10">
+          {% set mode = config.get('cloudflare_cache_mode', 'entry') %}
+          <select id="cloudflare_cache_mode" name="cloudflare_cache_mode" class="acms-admin-form-width-medium">
+            <option value="entry" {{ mode == 'entry' ? 'selected' : '' }}>エントリーのみ（保存したエントリーの詳細ページだけ消す）</option>
+            <option value="all" {{ mode == 'all' ? 'selected' : '' }}>すべて（ページキャッシュの削除に合わせて消す）</option>
+            <option value="off" {{ mode == 'off' ? 'selected' : '' }}>オフ（自動では消さない。緊急パージのみ）</option>
+          </select>
+          <input type="hidden" name="config[]" value="cloudflare_cache_mode" />
+          <input type="hidden" name="cloudflare_cache_mode:validator#regex" value="^(all|entry|off)$" id="validator-cloudflare_cache_mode-regex" />
+          <ul class="acms-admin-text-muted" style="margin-top: .5rem;">
+            <li>すべて: エントリー単位・ブログ単位のタグで消し、ページキャッシュの全削除はホスト名単位で消します。更新をすぐ反映したいサイト向け</li>
+            <li>エントリーのみ: 本体のキャッシュクリア設定に関わらず、保存・公開・非公開にしたエントリーの詳細ページだけを消します。エントリーを長くキャッシュしてヒット率を上げたいサイト向け</li>
+            <li>オフ: 有効期限が切れるのを待ちます。急ぎのときは緊急パージを使います</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="acms-admin-cssgrid">
+        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-2">
+          <label for="cloudflare_cache_hosts" class="acms-admin-col-form-label">
+            対象ホスト名<i class="acms-admin-icon-tooltip acms-admin-ms-1 js-acms-tooltip-hover" data-acms-tooltip="1 行に 1 つ。未入力のときはブログのドメインを使います"></i>
+          </label>
+        </div>
+        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-10">
+          <textarea
+            id="cloudflare_cache_hosts"
+            name="cloudflare_cache_hosts"
+            rows="3"
+            class="acms-admin-form-width-medium"
+          >{{ config.get('cloudflare_cache_hosts') }}</textarea>
+          <input type="hidden" name="config[]" value="cloudflare_cache_hosts" />
+        </div>
+      </div>
+
+      <div class="acms-admin-cssgrid">
+        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-2">
+          <label for="cloudflare_cache_tag_prefix" class="acms-admin-col-form-label">
+            タグの接頭辞<i class="acms-admin-icon-tooltip acms-admin-ms-1 js-acms-tooltip-hover" data-acms-tooltip="同じゾーンで複数の a-blog cms を運用するときだけ設定します（英数字・ハイフン）"></i>
+          </label>
+        </div>
+        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-10">
+          <input
+            id="cloudflare_cache_tag_prefix"
+            type="text"
+            name="cloudflare_cache_tag_prefix"
+            value="{{ config.get('cloudflare_cache_tag_prefix') }}"
+            class="acms-admin-form-width-medium"
+          />
+          <input type="hidden" name="config[]" value="cloudflare_cache_tag_prefix" />
+          <input type="hidden" name="cloudflare_cache_tag_prefix:validator#regex" value="^[A-Za-z0-9_-]*$" id="validator-cloudflare_cache_tag_prefix-regex" />
+          <div role="alert" aria-live="assertive">
+            <div data-validator-label="validator-cloudflare_cache_tag_prefix-regex" class="validator-result-{{ config.invalid('cloudflare_cache_tag_prefix', 'regex') ? '0' : '1' }}">
+              <p class="error-text"><span class="acms-admin-icon acms-admin-icon-attention" aria-hidden="true"></span>英数字・ハイフン・アンダースコアで入力してください</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="acms-admin-cssgrid">
+        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-2">
+          <label for="cloudflare_cache_dry_run" class="acms-admin-col-form-label">dry-run</label>
+        </div>
+        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-10">
+          <input type="hidden" name="cloudflare_cache_dry_run" value="off">
+          <div class="acms-admin-form-checkbox">
+            <input
+              type="checkbox"
+              name="cloudflare_cache_dry_run"
+              value="on"
+              {{ config.checked('cloudflare_cache_dry_run', 'on') }}
+              id="cloudflare_cache_dry_run"
+            >
+            <label for="cloudflare_cache_dry_run"><i class="acms-admin-ico-checkbox"></i>API を呼ばず、送信内容をログに出すだけにする</label>
+          </div>
+          <input type="hidden" name="config[]" value="cloudflare_cache_dry_run" />
+        </div>
+      </div>
+    </div>
+  </section>
+</form>

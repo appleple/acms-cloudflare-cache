@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<phpunit
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+  bootstrap="vendor/ablogcms/testing-framework/bootstrap.php"
+  colors="true"
+  cacheDirectory=".phpunit.cache"
+>
+  <testsuites>
+    <testsuite name="Unit">
+      <directory>tests/phpunit/Unit</directory>
+    </testsuite>
+  </testsuites>
+  <source>
+    <include>
+      <directory>src</directory>
+    </include>
+  </source>
+  <php>
+    <!-- a-blog cms 本体のルート。ローカル実行時は環境変数 ACMS_ROOT で上書きできる
+         （PHPUnit の env は未設定時のみ適用）。既定値はコンテナ内の一般的な設置パス -->
+    <env name="ACMS_ROOT" value="/var/www/html"/>
+  </php>
+</phpunit>

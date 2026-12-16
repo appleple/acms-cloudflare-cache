@@ -1,0 +1,43 @@
+# Composer
+/vendor/
+# composer.lock is committed: plugins built from the skeleton are applications, so a locked,
+# reproducible dependency set is desirable (Composer's recommendation for project-type packages).
+
+# Bundled runtime dependencies (installed into src/vendor/ by `composer package`)
+/src/vendor/
+
+# Release artifacts (scripts/package.php output)
+/build/
+
+# PHPUnit
+.phpunit.cache/
+.phpunit.result.cache
+/coverage/
+
+# Local config overrides + tool caches
+/phpcs.xml
+/phpstan.neon
+.phpstan.cache/
+
+# Environment
+.env
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# AI
+.claude/
+!.claude/skills
+.cursor/
+.codex/
+.gemini/
+*.local.md
+
+# logs
+*.log
+
+# 要件書（顧客情報を含むためローカルのみ。公開用の設計メモは別に用意する）
+/docs/
