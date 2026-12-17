@@ -7,26 +7,35 @@ namespace Acms\Plugins\CloudflareCache\Services\Purge;
  */
 class DryRunPurgeClient implements PurgeClientInterface
 {
-    public function purgeTags(array $tags): bool
+    public function purgeTags(array $tags): PurgeResult
     {
-        $this->log('Cloudflare Cache (dry-run): タグを削除します', ['tags' => $tags]);
-        return true;
+        return $this->log('タグ', ['tags' => $tags]);
     }
 
-    public function purgeHosts(array $hosts): bool
+    public function purgeHosts(array $hosts): PurgeResult
     {
-        $this->log('Cloudflare Cache (dry-run): ホスト名を削除します', ['hosts' => $hosts]);
-        return true;
+        return $this->log('ホスト名', ['hosts' => $hosts]);
+    }
+
+    public function purgePrefixes(array $prefixes): PurgeResult
+    {
+        return $this->log('プレフィックス', ['prefixes' => $prefixes]);
+    }
+
+    public function purgeUrls(array $urls): PurgeResult
+    {
+        return $this->log('URL', ['urls' => $urls]);
     }
 
     /**
      * @param array<string, mixed> $context
      */
-    private function log(string $message, array $context): void
+    private function log(string $kind, array $context): PurgeResult
     {
         // スタンダードエディションでは info は保存されないため notice で残す
         if (class_exists('AcmsLogger')) {
-            \AcmsLogger::notice($message, $context);
+            \AcmsLogger::notice('Cloudflare Cache (dry-run): ' . $kind . 'を指定して削除します', $context);
         }
+        return PurgeResult::ok();
     }
 }

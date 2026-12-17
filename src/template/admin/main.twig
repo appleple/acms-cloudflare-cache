@@ -1,136 +1,218 @@
 {#
-  CloudflareCache の設定画面。
-  保存は本体の ACMS_POST_Config に任せる（保存するキーは config[] で宣言する）。
-  API Token / Zone ID は .env に置くため、この画面では扱わない。
+  CloudflareCache の設定画面（本体の管理画面 config/cache.html と同じ構成・クラスに揃える）
 
-  TODO（次の実装段階）:
-    - 緊急パージボタン（このサイトのホスト名のみ・確認ダイアログ・管理者限定・CSRF）
-    - 「未反映のパージがあります」の表示（docs/requirements.md 4.3 / 4.4）
+  - 設定はルートブログの 1 か所だけで行う（保存は本体の ACMS_POST_Config。保存するキーは config[] で宣言する）
+  - 子ブログの画面では設定のフォームを出さず、緊急パージ（このブログだけ）を出す
+  - 緊急パージは「サイト全体」（ルートブログの画面のみ）と「このブログ」の 2 つ。ほかのブログは、そのブログの管理画面から消す
+  - 緊急パージは別のフォーム（ACMS_POST_CloudflareCachePurge）で送る。formToken は本体が </form> の前に自動で入れる
+  - API Token / Zone ID は .env に置くため、この画面では扱わない
+
+  ServiceProvider から渡す変数:
+    cf_is_root_blog（ルートブログの画面か）/ cf_credentialed / cf_dry_run
+    cf_site_hosts（サイト全体のホスト名）/ cf_blog_scope（このブログの削除範囲）
+    cf_failure（未反映の記録。ルートブログの画面のみ）/ cf_purge（緊急パージの結果）
 #}
 {% set config = acms_config({ blogId: BID }) %}
+{% set cf_disabled = cf_credentialed ? '' : 'disabled' %}
 
 <header>
   <div>
     @include("/admin/topicpath.html")
   </div>
   <div>
-    <h1 class="acms-admin-admin-title js-dialog-title">
-      Cloudflare Cache 設定
-    </h1>
+    <h1 class="acms-admin-admin-title js-dialog-title">Cloudflare Cache 設定</h1>
   </div>
 </header>
 
 {% if config.saved %}
-<div role="alert" class="acms-admin-alert acms-admin-alert-info acms-admin-alert-icon">
+<div role="alert" class="acms-admin-alert acms-admin-alert-icon acms-admin-alert-info">
   <span class="acms-admin-icon acms-admin-icon-news acms-admin-alert-icon-before" aria-hidden="true"></span>
+  <button type="button" class="js-acms-alert-close acms-admin-alert-icon-after" aria-label="アラートを閉じる">×</button>
   Cloudflare Cache 設定を保存しました
-  <button
-    type="button"
-    class="js-acms-alert-close acms-admin-alert-icon-after acms-admin-margin-right-mini"
-    aria-label="アラートを閉じる"
-  >
-    ×
-  </button>
 </div>
 {% endif %}
 
-<form action="" method="post" class="acms-admin-form">
+{% if config.posted and not config.valid %}
+<div role="alert" class="acms-admin-alert acms-admin-alert-danger acms-admin-alert-icon">
+  <span class="acms-admin-icon acms-admin-icon-attention acms-admin-alert-icon-before" aria-hidden="true"></span>
+  <button type="button" class="js-acms-alert-close acms-admin-alert-icon-after" aria-label="アラートを閉じる">×</button>
+  設定を保存できませんでした。入力内容を確認してください。
+</div>
+{% endif %}
+
+{% if cf_purge %}
+<div role="alert" class="acms-admin-alert acms-admin-alert-icon {{ cf_purge.success ? 'acms-admin-alert-info' : 'acms-admin-alert-danger' }}">
+  <span class="acms-admin-icon {{ cf_purge.success ? 'acms-admin-icon-news' : 'acms-admin-icon-attention' }} acms-admin-alert-icon-before" aria-hidden="true"></span>
+  <button type="button" class="js-acms-alert-close acms-admin-alert-icon-after" aria-label="アラートを閉じる">×</button>
+  緊急パージ: {{ cf_purge.message }}
+</div>
+{% endif %}
+
+{% if cf_failure %}
+<div role="alert" class="acms-admin-alert acms-admin-alert-danger acms-admin-alert-icon">
+  <span class="acms-admin-icon acms-admin-icon-attention acms-admin-alert-icon-before" aria-hidden="true"></span>
+  未反映のパージがあります（{{ cf_failure.datetime }}、{{ cf_failure.kind == 'hosts' ? 'ホスト名' : 'タグ' }} {{ cf_failure.count }} 件：{{ cf_failure.message }}）。
+  古いキャッシュが残っている可能性があるため、下の「緊急パージ」でサイト全体を削除してください。
+</div>
+{% endif %}
+
+{% if not cf_credentialed %}
+<div role="alert" class="acms-admin-alert acms-admin-alert-warning acms-admin-alert-icon">
+  <span class="acms-admin-icon acms-admin-icon-attention acms-admin-alert-icon-before" aria-hidden="true"></span>
+  .env に CLOUDFLARE_API_TOKEN と CLOUDFLARE_ZONE_ID が設定されていないため、パージ（自動・緊急）は動きません。キャッシュヘッダーの制御は動きます。
+</div>
+{% endif %}
+
+{% if cf_is_root_blog %}
+<form action="" method="post" class="js-adminSave acms-admin-form">
   <div class="js-acms_fix_marker acms_fix_bg">
-    <div class="acms_fix_bg_index">
-      <button
-        type="submit"
-        name="ACMS_POST_Config"
-        class="acms-admin-btn-admin acms-admin-btn-admin-primary acms-admin-btn-admin-save js-saving-splash"
-      >
-        保存
-      </button>
+    <div class="acms-admin-form-group acms_fix_bg_index">
+      <input type="submit" name="ACMS_POST_Config" value="保存" class="acms-admin-btn-admin acms-admin-btn-admin-primary acms-admin-btn-admin-save js-saving-splash" />
     </div>
   </div>
 
-  <section>
-    <h2 class="acms-admin-admin-title2">自動パージ</h2>
-    <div class="acms-admin-stack acms-admin-flex-column acms-admin-align-items-stretch" style="--acms-admin-stack-spacing: 1rem;">
-      <div class="acms-admin-cssgrid">
-        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-2">
-          <label for="cloudflare_cache_mode" class="acms-admin-col-form-label">自動パージ</label>
+  <h3 class="acms-admin-admin-title2">キャッシュヘッダー</h3>
+  <table class="adminTable acms-admin-table-admin-edit">
+    <tr>
+      <th>ヘッダー制御<i class="acms-admin-icon-tooltip js-acms-tooltip-hover" data-acms-tooltip="CMS がキャッシュしてよいと判断したページ（ログインしていない人への 200 の応答）だけを書き換えます。ログイン中・フォーム・404 などには触れません。"></i></th>
+      <td>
+        <input type="hidden" name="cloudflare_cache_header" value="off" />
+        <div class="acms-admin-form-checkbox">
+          <input type="checkbox" name="cloudflare_cache_header" value="on" {{ config.get('cloudflare_cache_header', 'on') == 'on' ? 'checked' : '' }} id="input-checkbox-cloudflare_cache_header" />
+          <label for="input-checkbox-cloudflare_cache_header"><i class="acms-admin-ico-checkbox"></i>有効</label>
         </div>
-        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-10">
-          {% set mode = config.get('cloudflare_cache_mode', 'entry') %}
-          <select id="cloudflare_cache_mode" name="cloudflare_cache_mode" class="acms-admin-form-width-medium">
-            <option value="entry" {{ mode == 'entry' ? 'selected' : '' }}>エントリーのみ（保存したエントリーの詳細ページだけ消す）</option>
-            <option value="all" {{ mode == 'all' ? 'selected' : '' }}>すべて（ページキャッシュの削除に合わせて消す）</option>
-            <option value="off" {{ mode == 'off' ? 'selected' : '' }}>オフ（自動では消さない。緊急パージのみ）</option>
-          </select>
-          <input type="hidden" name="config[]" value="cloudflare_cache_mode" />
-          <input type="hidden" name="cloudflare_cache_mode:validator#regex" value="^(all|entry|off)$" id="validator-cloudflare_cache_mode-regex" />
-          <ul class="acms-admin-text-muted" style="margin-top: .5rem;">
-            <li>すべて: エントリー単位・ブログ単位のタグで消し、ページキャッシュの全削除はホスト名単位で消します。更新をすぐ反映したいサイト向け</li>
-            <li>エントリーのみ: 本体のキャッシュクリア設定に関わらず、保存・公開・非公開にしたエントリーの詳細ページだけを消します。エントリーを長くキャッシュしてヒット率を上げたいサイト向け</li>
-            <li>オフ: 有効期限が切れるのを待ちます。急ぎのときは緊急パージを使います</li>
-          </ul>
-        </div>
-      </div>
-
-      <div class="acms-admin-cssgrid">
-        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-2">
-          <label for="cloudflare_cache_hosts" class="acms-admin-col-form-label">
-            対象ホスト名<i class="acms-admin-icon-tooltip acms-admin-ms-1 js-acms-tooltip-hover" data-acms-tooltip="1 行に 1 つ。未入力のときはブログのドメインを使います"></i>
-          </label>
-        </div>
-        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-10">
-          <textarea
-            id="cloudflare_cache_hosts"
-            name="cloudflare_cache_hosts"
-            rows="3"
-            class="acms-admin-form-width-medium"
-          >{{ config.get('cloudflare_cache_hosts') }}</textarea>
-          <input type="hidden" name="config[]" value="cloudflare_cache_hosts" />
-        </div>
-      </div>
-
-      <div class="acms-admin-cssgrid">
-        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-2">
-          <label for="cloudflare_cache_tag_prefix" class="acms-admin-col-form-label">
-            タグの接頭辞<i class="acms-admin-icon-tooltip acms-admin-ms-1 js-acms-tooltip-hover" data-acms-tooltip="同じゾーンで複数の a-blog cms を運用するときだけ設定します（英数字・ハイフン）"></i>
-          </label>
-        </div>
-        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-10">
-          <input
-            id="cloudflare_cache_tag_prefix"
-            type="text"
-            name="cloudflare_cache_tag_prefix"
-            value="{{ config.get('cloudflare_cache_tag_prefix') }}"
-            class="acms-admin-form-width-medium"
-          />
-          <input type="hidden" name="config[]" value="cloudflare_cache_tag_prefix" />
-          <input type="hidden" name="cloudflare_cache_tag_prefix:validator#regex" value="^[A-Za-z0-9_-]*$" id="validator-cloudflare_cache_tag_prefix-regex" />
-          <div role="alert" aria-live="assertive">
-            <div data-validator-label="validator-cloudflare_cache_tag_prefix-regex" class="validator-result-{{ config.invalid('cloudflare_cache_tag_prefix', 'regex') ? '0' : '1' }}">
-              <p class="error-text"><span class="acms-admin-icon acms-admin-icon-attention" aria-hidden="true"></span>英数字・ハイフン・アンダースコアで入力してください</p>
-            </div>
+        <input type="hidden" name="config[]" value="cloudflare_cache_header" />
+        <p class="acms-admin-text-helper acms-admin-margin-top-mini">s-maxage を Cloudflare 専用の Cloudflare-CDN-Cache-Control に移し、下の TTL でキャッシュさせます（XServer の Xアクセラレータなど、手前のキャッシュに HTML を保存させないためでもあります）。</p>
+      </td>
+    </tr>
+    {% for item in [
+      { key: 'cloudflare_cache_entry_ttl', label: 'エントリー詳細の TTL', help: 'エントリー詳細ページを Cloudflare にキャッシュする秒数です（例: 86400 = 1 日）。空のときは CMS のキャッシュ設定のままです。' },
+      { key: 'cloudflare_cache_default_ttl', label: 'それ以外の TTL', help: 'トップ・一覧などを Cloudflare にキャッシュする秒数です（例: 600 = 10 分）。空のときは CMS のキャッシュ設定のままです。' }
+    ] %}
+    <tr>
+      <th>{{ item.label }}<i class="acms-admin-icon-tooltip js-acms-tooltip-hover" data-acms-tooltip="{{ item.help }}"></i></th>
+      <td>
+        <input class="acms-admin-form-width-mini" type="text" inputmode="numeric" name="{{ item.key }}" value="{{ config.get(item.key) }}" size="8" /> 秒
+        <input type="hidden" name="config[]" value="{{ item.key }}" />
+        <input type="hidden" name="{{ item.key }}:validator#digits" id="validator-{{ item.key }}-digits" />
+        <div role="alert" aria-live="assertive">
+          <div data-validator-label="validator-{{ item.key }}-digits" class="validator-result-{{ config.invalid(item.key, 'digits') ? '0' : '1' }}">
+            <p class="error-text"><span class="acms-admin-icon acms-admin-icon-attention" aria-hidden="true"></span>数字を入力して下さい。</p>
           </div>
         </div>
-      </div>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
 
-      <div class="acms-admin-cssgrid">
-        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-2">
-          <label for="cloudflare_cache_dry_run" class="acms-admin-col-form-label">dry-run</label>
-        </div>
-        <div class="acms-admin-g-col-12 acms-admin-g-col-sm-10">
-          <input type="hidden" name="cloudflare_cache_dry_run" value="off">
-          <div class="acms-admin-form-checkbox">
-            <input
-              type="checkbox"
-              name="cloudflare_cache_dry_run"
-              value="on"
-              {{ config.checked('cloudflare_cache_dry_run', 'on') }}
-              id="cloudflare_cache_dry_run"
-            >
-            <label for="cloudflare_cache_dry_run"><i class="acms-admin-ico-checkbox"></i>API を呼ばず、送信内容をログに出すだけにする</label>
+  <h3 class="acms-admin-admin-title2">自動パージ</h3>
+  <table class="adminTable acms-admin-table-admin-edit">
+    <tr>
+      <th>モード<i class="acms-admin-icon-tooltip js-acms-tooltip-hover" data-acms-tooltip="CMS のページキャッシュが消えたときに、Cloudflare のキャッシュをどこまで消すかを選びます。"></i></th>
+      <td>
+        {% set mode = config.get('cloudflare_cache_mode', 'entry') %}
+        <select name="cloudflare_cache_mode">
+          <option value="entry" {{ mode == 'entry' ? 'selected' : '' }}>エントリーのみ</option>
+          <option value="all" {{ mode == 'all' ? 'selected' : '' }}>すべて</option>
+          <option value="off" {{ mode == 'off' ? 'selected' : '' }}>オフ</option>
+        </select>
+        <input type="hidden" name="config[]" value="cloudflare_cache_mode" />
+        <input type="hidden" name="cloudflare_cache_mode:validator#regex" value="^(all|entry|off)$" id="validator-cloudflare_cache_mode-regex" />
+        <ul class="acms-admin-text-helper acms-admin-margin-top-mini">
+          <li>エントリーのみ: 保存・公開・非公開・ゴミ箱にしたエントリーの詳細ページだけを消します。エントリーを長くキャッシュしてヒット率を上げたいサイト向けです。</li>
+          <li>すべて: CMS のページキャッシュの削除に合わせて消します（全削除のときはサイト全体）。更新をすぐ一覧にも反映したいサイト向けです。</li>
+          <li>オフ: 自動では消しません。緊急パージだけを使います。</li>
+        </ul>
+      </td>
+    </tr>
+  </table>
+
+  <h3 class="acms-admin-admin-title2">詳細設定</h3>
+  <table class="adminTable acms-admin-table-admin-edit">
+    <tr>
+      <th>追加のホスト名<i class="acms-admin-icon-tooltip js-acms-tooltip-hover" data-acms-tooltip="サイト全体の削除では、全ブログのドメインに加えて、ここに書いたホスト名も消します。1 行に 1 つ書きます。"></i></th>
+      <td>
+        <textarea name="cloudflare_cache_extra_hosts" rows="3" class="acms-admin-form-width-medium">{{ config.get('cloudflare_cache_extra_hosts') }}</textarea>
+        <input type="hidden" name="config[]" value="cloudflare_cache_extra_hosts" />
+        <p class="acms-admin-text-helper acms-admin-margin-top-mini">ブログのドメイン（{{ cf_site_hosts|join(', ') }}）は自動で対象になります。www なしのドメインなど、ブログの一覧に出てこないものだけを書いてください。</p>
+      </td>
+    </tr>
+    <tr>
+      <th>タグの接頭辞<i class="acms-admin-icon-tooltip js-acms-tooltip-hover" data-acms-tooltip="同じ Cloudflare ゾーンで複数の a-blog cms を運用するときだけ設定します（英数字・ハイフン・アンダースコア）。"></i></th>
+      <td>
+        <input class="acms-admin-form-width-medium" type="text" name="cloudflare_cache_tag_prefix" value="{{ config.get('cloudflare_cache_tag_prefix') }}" />
+        <input type="hidden" name="config[]" value="cloudflare_cache_tag_prefix" />
+        <input type="hidden" name="cloudflare_cache_tag_prefix:validator#regex" value="^[A-Za-z0-9_-]*$" id="validator-cloudflare_cache_tag_prefix-regex" />
+        <div role="alert" aria-live="assertive">
+          <div data-validator-label="validator-cloudflare_cache_tag_prefix-regex" class="validator-result-{{ config.invalid('cloudflare_cache_tag_prefix', 'regex') ? '0' : '1' }}">
+            <p class="error-text"><span class="acms-admin-icon acms-admin-icon-attention" aria-hidden="true"></span>英数字・ハイフン・アンダースコアで入力してください。</p>
           </div>
-          <input type="hidden" name="config[]" value="cloudflare_cache_dry_run" />
         </div>
-      </div>
-    </div>
-  </section>
+      </td>
+    </tr>
+    <tr>
+      <th>dry-run<i class="acms-admin-icon-tooltip js-acms-tooltip-hover" data-acms-tooltip="有効にすると Cloudflare API を呼ばず、送る内容を監査ログに残すだけにします。導入時の動作確認に使います。"></i></th>
+      <td>
+        <input type="hidden" name="cloudflare_cache_dry_run" value="off" />
+        <div class="acms-admin-form-checkbox">
+          <input type="checkbox" name="cloudflare_cache_dry_run" value="on" {{ config.checked('cloudflare_cache_dry_run', 'on') }} id="input-checkbox-cloudflare_cache_dry_run" />
+          <label for="input-checkbox-cloudflare_cache_dry_run"><i class="acms-admin-ico-checkbox"></i>API を呼ばず、ログに残すだけにする</label>
+        </div>
+        <input type="hidden" name="config[]" value="cloudflare_cache_dry_run" />
+      </td>
+    </tr>
+  </table>
 </form>
+{% else %}
+<div role="alert" class="acms-admin-alert acms-admin-alert-icon acms-admin-alert-info">
+  <span class="acms-admin-icon acms-admin-icon-news acms-admin-alert-icon-before" aria-hidden="true"></span>
+  Cloudflare Cache の設定はルートブログの管理画面で行います（全ブログ共通）。この画面では、このブログのキャッシュを緊急パージできます。
+</div>
+{% endif %}
+
+<h3 class="acms-admin-admin-title2">緊急パージ</h3>
+<p class="acms-admin-text-helper">
+  Cloudflare のキャッシュをすぐに削除します。反映まで数秒かかることがあります。
+  {% if cf_dry_run %}<strong>dry-run が有効なため、実際には送らず監査ログに残すだけです。</strong>{% endif %}
+</p>
+<table class="adminTable acms-admin-table-admin-edit">
+  {% if cf_is_root_blog %}
+  <tr>
+    <th>サイト全体<i class="acms-admin-icon-tooltip js-acms-tooltip-hover" data-acms-tooltip="全ブログのホスト名と追加のホスト名を、ホスト名単位で削除します。同じゾーンのほかのサブドメインは削除しません。"></i></th>
+    <td>
+      <form action="" method="post" class="acms-admin-form">
+        <input type="hidden" name="cloudflare_cache_purge_target" value="site" />
+        <p class="acms-admin-margin-bottom-small">{{ cf_site_hosts|join(', ') }}</p>
+        <input
+          type="submit"
+          name="ACMS_POST_CloudflareCachePurge"
+          value="サイト全体のキャッシュを削除"
+          class="acms-admin-btn-admin acms-admin-btn-admin-danger"
+          onclick="return confirm('サイト全体（{{ cf_site_hosts|join(', ') }}）のキャッシュをすべて削除します。アクセスが一時的にサーバーへ集中します。\nよろしいですか？');"
+          {{ cf_disabled }}
+        />
+      </form>
+    </td>
+  </tr>
+  {% endif %}
+  <tr>
+    <th>このブログ<i class="acms-admin-icon-tooltip js-acms-tooltip-hover" data-acms-tooltip="ドメイン直下のブログはホスト名単位で、サブディレクトリのブログはそのパス以下（プレフィックス指定）を削除します。ほかのブログは、そのブログの管理画面から削除してください。"></i></th>
+    <td>
+      <form action="" method="post" class="acms-admin-form">
+        <input type="hidden" name="cloudflare_cache_purge_target" value="blog" />
+        <p class="acms-admin-margin-bottom-small">{{ cf_blog_scope ? cf_blog_scope.value : '不明' }}</p>
+        <input
+          type="submit"
+          name="ACMS_POST_CloudflareCachePurge"
+          value="このブログのキャッシュを削除"
+          class="acms-admin-btn-admin acms-admin-btn-admin-danger"
+          onclick="return confirm('このブログ（{{ cf_blog_scope ? cf_blog_scope.value : '' }}）のキャッシュを削除します。\nよろしいですか？');"
+          {{ cf_disabled }}
+        />
+        {% if cf_blog_scope and cf_blog_scope.type == 'host' %}
+        <p class="acms-admin-text-helper acms-admin-margin-top-mini">ホスト名単位で削除するため、同じドメインにあるサブディレクトリのブログも削除されます。</p>
+        {% endif %}
+      </form>
+    </td>
+  </tr>
+</table>

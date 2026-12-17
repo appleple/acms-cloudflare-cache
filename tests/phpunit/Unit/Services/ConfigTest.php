@@ -38,4 +38,42 @@ class ConfigTest extends TestCase
         $this->assertTrue((new Config('t', 'z', Config::MODE_ENTRY))->isEntryOnly());
         $this->assertFalse((new Config('t', 'z', Config::MODE_ALL))->isEntryOnly());
     }
+
+    public function testZoneIdForHost_1つならすべてそのゾーン(): void
+    {
+        $config = new Config('t', 'zone-x');
+
+        $this->assertSame('zone-x', $config->zoneIdForHost('www.example.org'));
+    }
+
+    public function testZoneIdForHost_ドメインとの対応から最長一致で決める(): void
+    {
+        $config = new Config('t', 'example.com=zone-a, sub.example.com=zone-s ,example.org=zone-b');
+
+        $this->assertSame('zone-a', $config->zoneIdForHost('www.example.com'));
+        $this->assertSame('zone-a', $config->zoneIdForHost('example.com'));
+        $this->assertSame('zone-s', $config->zoneIdForHost('a.sub.example.com'));
+        $this->assertSame('zone-b', $config->zoneIdForHost('WWW.EXAMPLE.ORG'));
+        $this->assertNull($config->zoneIdForHost('notexample.com'), '末尾が一致してもドメインの区切りでなければ対象外');
+        $this->assertNull($config->zoneIdForHost('www.example.net'));
+        $this->assertTrue($config->isCredentialed());
+    }
+
+    public function testCreateFromEnvironment_設定値を読む関数から組み立てる(): void
+    {
+        $values = [
+            Config::CONFIG_PURGE_MODE => 'all',
+            Config::CONFIG_EXTRA_HOSTS => "example.com
+www.example.com",
+            Config::CONFIG_ENTRY_TTL => '86400',
+            Config::CONFIG_HEADER_CONTROL => 'off',
+        ];
+        $config = Config::createFromEnvironment(static fn (string $key, string $default): string => $values[$key] ?? $default);
+
+        $this->assertSame(Config::MODE_ALL, $config->purgeMode());
+        $this->assertSame(['example.com', 'www.example.com'], $config->extraHosts());
+        $this->assertSame(86400, $config->entryTtl());
+        $this->assertNull($config->defaultTtl());
+        $this->assertFalse($config->isHeaderControl());
+    }
 }

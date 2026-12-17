@@ -6,17 +6,19 @@ use Acms\Plugins\CloudflareCache\Services\Config;
 
 /**
  * リクエスト中に発生したページキャッシュ削除イベントを集約し、
- * シャットダウン時に 1 回の API コールへまとめて送信するキュー
+ * シャットダウン時に 1 回の送信へまとめるキュー
  *
  * 本体はページキャッシュ削除を register_shutdown_function 内で行う経路がある
  * （ACMS_POST::fire の自動クリア）ため、送信もシャットダウン関数として
  * 「最初のイベント発生時に」遅延登録する。シャットダウン処理中に登録された
  * 関数も現在の関数の後に実行される PHP の仕様により、取りこぼしは起きない。
+ *
+ * マルチブログでは、タグがどのブログのページに付いたものかでホスト名（＝送り先のゾーン）を決める。
  */
 class PurgeQueue
 {
     /**
-     * Cloudflare の 1 リクエストあたりの上限。超える場合はホスト名パージにまとめる
+     * 1 リクエストのタグがこれを超えたら、分けて送らずにサイト全体のホスト名パージにまとめる
      */
     public const MAX_TAGS_PER_REQUEST = 100;
 
@@ -35,11 +37,18 @@ class PurgeQueue
     private $shutdownRegistrar;
 
     /**
+     * @param \Closure(string): ?string $tagHostResolver 本体のタグ（bid-N / eid-N）から、そのページのホスト名を返す
+     * @param \Closure(): string[] $siteHostsResolver サイト全体のホスト名を返す
+     * @param \Closure(int): string $entryUrlResolver エントリー ID から公開側の URL を返す（429 時の URL パージ用。求められなければ空文字）
      * @param callable|null $shutdownRegistrar テスト用。通常は null（register_shutdown_function）
      */
     public function __construct(
         private Config $config,
-        private PurgeClientInterface $client,
+        private PurgeGateway $gateway,
+        private ?FailureNotice $failureNotice,
+        private \Closure $tagHostResolver,
+        private \Closure $siteHostsResolver,
+        private \Closure $entryUrlResolver,
         ?callable $shutdownRegistrar = null
     ) {
         $this->shutdownRegistrar = $shutdownRegistrar ?? 'register_shutdown_function';
@@ -97,26 +106,75 @@ class PurgeQueue
         }
         try {
             if ($flushAll || count($tags) > self::MAX_TAGS_PER_REQUEST) {
-                // 全削除はタグで表現できず、100 件超は分割するとレート制限の枠を使い切りやすいため、
-                // ホスト名パージ 1 回にまとめる（docs/requirements.md 4.1 / 4.2）
-                $hosts = $this->config->hosts();
-                if ($hosts === []) {
-                    $this->warn('Cloudflare Cache: 対象ホスト名が未設定のため、ホスト名パージをスキップしました');
-                    return;
+                // 本体の全削除は全ブログに効き、タグで表現できない。100 件超は分けると回数制限の枠を使い切りやすい。
+                // どちらもサイト全体のホスト名パージ 1 回にまとめる
+                $hosts = ($this->siteHostsResolver)();
+                $result = $this->gateway->purgeHosts($hosts);
+                if (!$result->success) {
+                    $this->failureNotice?->record('hosts', $hosts, $result);
                 }
-                $this->client->purgeHosts($hosts);
                 return;
             }
-            $prefix = $this->config->tagPrefix();
-            $this->client->purgeTags(array_map(
-                static function (string $tag) use ($prefix): string {
-                    return $prefix . $tag;
-                },
-                $tags
-            ));
+
+            $result = $this->gateway->purgeTags($this->groupTagsByHost($tags));
+            if ($result->success) {
+                return;
+            }
+            if ($result->isRateLimited()) {
+                // タグ削除の回数制限にかかったときは、別枠で制限の緩い URL パージに切り替える
+                $urlResult = $this->purgeEntryUrls($tags);
+                if ($urlResult !== null && $urlResult->success) {
+                    return;
+                }
+                $result = $urlResult ?? $result;
+            }
+            $this->failureNotice?->record('tags', $tags, $result);
         } catch (\Throwable $e) {
             $this->warn('Cloudflare Cache: パージの送信中にエラーが発生しました', ['message' => $e->getMessage()]);
         }
+    }
+
+    /**
+     * @param string[] $tags
+     * @return array<string, string[]> ホスト名 => 接頭辞付きのタグ
+     */
+    private function groupTagsByHost(array $tags): array
+    {
+        $prefix = $this->config->tagPrefix();
+        $byHost = [];
+        foreach ($tags as $tag) {
+            $host = ($this->tagHostResolver)($tag);
+            if ($host === null || $host === '') {
+                $this->warn('Cloudflare Cache: タグのブログが分からないため送りませんでした', ['tag' => $tag]);
+                continue;
+            }
+            $byHost[$host][] = $prefix . $tag;
+        }
+        return $byHost;
+    }
+
+    /**
+     * eid-N のタグからエントリーの URL を求めて URL パージする
+     *
+     * @param string[] $tags
+     * @return PurgeResult|null URL を 1 つも求められなかったときは null
+     */
+    private function purgeEntryUrls(array $tags): ?PurgeResult
+    {
+        $urls = [];
+        foreach ($tags as $tag) {
+            if (preg_match('/^eid-(\d+)$/', $tag, $m) !== 1) {
+                continue;
+            }
+            $url = ($this->entryUrlResolver)((int) $m[1]);
+            if ($url !== '' && !in_array($url, $urls, true)) {
+                $urls[] = $url;
+            }
+        }
+        if ($urls === []) {
+            return null;
+        }
+        return $this->gateway->purgeUrls($urls);
     }
 
     private function registerShutdown(): void

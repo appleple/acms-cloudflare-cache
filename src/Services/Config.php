@@ -5,9 +5,9 @@ namespace Acms\Plugins\CloudflareCache\Services;
 /**
  * プラグイン設定
  *
- * 秘密情報（API Token・Zone ID）は a-blog cms 設置ディレクトリ直下の .env から読み、
- * それ以外（自動パージの ON/OFF・対象ホスト名・タグ接頭辞・dry-run）は管理画面のコンフィグから読む。
- * API Token を config テーブルに持たせないのは、DB・管理画面・バックアップ書き出しに露出させないため。
+ * - 秘密情報（API Token・Zone ID）は a-blog cms 設置ディレクトリ直下の .env から読む
+ *   （config テーブルに持たせないのは、DB・管理画面・バックアップ書き出しに露出させないため）
+ * - それ以外はルートブログの設定画面で保存した値を、どのブログからでも読む（RootConfig）
  */
 class Config
 {
@@ -15,16 +15,19 @@ class Config
     public const ENV_ZONE_ID = 'CLOUDFLARE_ZONE_ID';
 
     public const CONFIG_PURGE_MODE = 'cloudflare_cache_mode';
-    public const CONFIG_HOSTS = 'cloudflare_cache_hosts';
+    public const CONFIG_EXTRA_HOSTS = 'cloudflare_cache_extra_hosts';
     public const CONFIG_TAG_PREFIX = 'cloudflare_cache_tag_prefix';
     public const CONFIG_DRY_RUN = 'cloudflare_cache_dry_run';
+    public const CONFIG_HEADER_CONTROL = 'cloudflare_cache_header';
+    public const CONFIG_ENTRY_TTL = 'cloudflare_cache_entry_ttl';
+    public const CONFIG_DEFAULT_TTL = 'cloudflare_cache_default_ttl';
 
     /**
      * 自動パージのモード
      *
      * - off   : 自動では何も消さない（Cache-Tag も付けない）。緊急パージのみ
      * - entry : エントリー単位（eid-N）の削除だけを送る。本体の全削除・ブログ単位（bid-N）の削除は伝えない
-     * - all   : eid-N・bid-N のタグ削除と、全削除時のホスト名パージを送る
+     * - all   : eid-N・bid-N のタグ削除と、全削除時のサイト全体のホスト名パージを送る
      *
      * 既定は entry（本体の投稿時のキャッシュクリア対象の既定が all のため、all を既定にするとヒット率が下がる）
      */
@@ -33,53 +36,90 @@ class Config
     public const MODE_ALL = 'all';
 
     /**
+     * @var array<string, string> ドメイン => Zone ID（.env の「ドメイン=Zone ID」形式）
+     */
+    private array $zoneMap = [];
+
+    private string $defaultZoneId = '';
+
+    /**
      * @param string $apiToken Cloudflare API Token（権限は Zone > Cache Purge のみ）
-     * @param string $zoneId 対象ゾーンの Zone ID
+     * @param string $zoneSetting .env の CLOUDFLARE_ZONE_ID（「Zone ID」または「ドメイン=Zone ID,ドメイン=Zone ID」）
      * @param string $purgeMode 自動パージのモード（MODE_OFF / MODE_ENTRY / MODE_ALL）
-     * @param string[] $hosts ホスト名パージ・緊急パージの対象ホスト名
+     * @param string[] $extraHosts ブログの一覧に出ないが、サイト全体の削除で消すホスト名
      * @param string $tagPrefix Cache-Tag の接頭辞（同じゾーンで複数サイトを運用する場合の衝突回避用）
      * @param bool $dryRun API を呼ばずログ出力のみ行うモード
+     * @param bool $headerControl キャッシュヘッダーを Cloudflare 向けに書き換えるか
+     * @param int|null $entryTtl エントリー詳細ページの CDN TTL（秒）。null なら本体の s-maxage のまま
+     * @param int|null $defaultTtl それ以外のページの CDN TTL（秒）。null なら本体の s-maxage のまま
      */
     public function __construct(
         private string $apiToken,
-        private string $zoneId,
+        string $zoneSetting,
         private string $purgeMode = self::MODE_ENTRY,
-        private array $hosts = [],
+        private array $extraHosts = [],
         private string $tagPrefix = '',
-        private bool $dryRun = false
+        private bool $dryRun = false,
+        private bool $headerControl = true,
+        private ?int $entryTtl = null,
+        private ?int $defaultTtl = null
     ) {
+        [$this->defaultZoneId, $this->zoneMap] = self::parseZoneSetting($zoneSetting);
     }
 
     /**
-     * .env と管理画面のコンフィグから設定を組み立てる
+     * .env とルートブログの設定から組み立てる
      *
-     * 資格情報が未設定のときは、コンフィグやブログのドメイン（DB）を読まずに返す
-     * （init() はリクエストのたびに呼ばれるため、動作しない状態で余計な処理をしない）
-     *
-     * @param (\Closure(): string)|null $defaultHostResolver 対象ホスト名が未設定のときに使うホスト名（ブログのドメイン）を返す
+     * @param (\Closure(string, string): string)|null $reader 設定値を読む関数（テスト用）。null ならルートブログから読む
      */
-    public static function createFromEnvironment(?\Closure $defaultHostResolver = null): self
+    public static function createFromEnvironment(?\Closure $reader = null): self
     {
-        $apiToken = trim(env(self::ENV_API_TOKEN));
-        $zoneId = trim(env(self::ENV_ZONE_ID));
-        if ($apiToken === '' || $zoneId === '') {
-            return new self($apiToken, $zoneId, self::MODE_OFF);
+        $read = $reader ?? static function (string $key, string $default): string {
+            return RootConfig::read($key, $default);
+        };
+        return new self(
+            trim(env(self::ENV_API_TOKEN)),
+            trim(env(self::ENV_ZONE_ID)),
+            self::normalizeMode($read(self::CONFIG_PURGE_MODE, self::MODE_ENTRY)),
+            self::parseHosts($read(self::CONFIG_EXTRA_HOSTS, '')),
+            trim($read(self::CONFIG_TAG_PREFIX, '')),
+            $read(self::CONFIG_DRY_RUN, 'off') === 'on',
+            $read(self::CONFIG_HEADER_CONTROL, 'on') !== 'off',
+            self::parseTtl($read(self::CONFIG_ENTRY_TTL, '')),
+            self::parseTtl($read(self::CONFIG_DEFAULT_TTL, ''))
+        );
+    }
+
+    /**
+     * CLOUDFLARE_ZONE_ID を解釈する
+     *
+     * - 「xxxx」: すべてのホスト名をこのゾーンに送る
+     * - 「example.com=xxxx,example.org=yyyy」: ホスト名の末尾が一致するドメイン（最長一致）のゾーンに送る
+     *
+     * @return array{0: string, 1: array<string, string>} [既定の Zone ID, ドメイン => Zone ID]
+     */
+    public static function parseZoneSetting(string $value): array
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return ['', []];
         }
-        $hosts = self::parseHosts(self::readConfig(self::CONFIG_HOSTS));
-        if ($hosts === [] && $defaultHostResolver !== null) {
-            $defaultHost = $defaultHostResolver();
-            if ($defaultHost !== '') {
-                $hosts = [$defaultHost];
+        if (!str_contains($value, '=')) {
+            return [$value, []];
+        }
+        $map = [];
+        foreach (explode(',', $value) as $pair) {
+            $parts = explode('=', $pair, 2);
+            if (count($parts) !== 2) {
+                continue;
+            }
+            $domain = strtolower(trim($parts[0]));
+            $zoneId = trim($parts[1]);
+            if ($domain !== '' && $zoneId !== '') {
+                $map[$domain] = $zoneId;
             }
         }
-        return new self(
-            $apiToken,
-            $zoneId,
-            self::normalizeMode(self::readConfig(self::CONFIG_PURGE_MODE, self::MODE_ENTRY)),
-            $hosts,
-            trim(self::readConfig(self::CONFIG_TAG_PREFIX)),
-            self::readConfig(self::CONFIG_DRY_RUN, 'off') === 'on'
-        );
+        return ['', $map];
     }
 
     /**
@@ -107,14 +147,41 @@ class Config
         return $hosts;
     }
 
+    /**
+     * TTL（秒）の入力値を解釈する。空・数字以外は null（本体の値のまま）
+     */
+    public static function parseTtl(string $value): ?int
+    {
+        $value = trim($value);
+        if ($value === '' || !ctype_digit($value)) {
+            return null;
+        }
+        return (int) $value;
+    }
+
     public function apiToken(): string
     {
         return $this->apiToken;
     }
 
-    public function zoneId(): string
+    /**
+     * ホスト名を送るゾーンの Zone ID。どのゾーンにも当てはまらなければ null
+     */
+    public function zoneIdForHost(string $host): ?string
     {
-        return $this->zoneId;
+        if ($this->defaultZoneId !== '') {
+            return $this->defaultZoneId;
+        }
+        $host = strtolower($host);
+        $matched = null;
+        $matchedLength = 0;
+        foreach ($this->zoneMap as $domain => $zoneId) {
+            if (($host === $domain || str_ends_with($host, '.' . $domain)) && strlen($domain) > $matchedLength) {
+                $matched = $zoneId;
+                $matchedLength = strlen($domain);
+            }
+        }
+        return $matched;
     }
 
     public function purgeMode(): string
@@ -141,9 +208,9 @@ class Config
     /**
      * @return string[]
      */
-    public function hosts(): array
+    public function extraHosts(): array
     {
-        return $this->hosts;
+        return $this->extraHosts;
     }
 
     public function tagPrefix(): string
@@ -156,19 +223,34 @@ class Config
         return $this->dryRun;
     }
 
+    public function isHeaderControl(): bool
+    {
+        return $this->headerControl;
+    }
+
+    public function entryTtl(): ?int
+    {
+        return $this->entryTtl;
+    }
+
+    public function defaultTtl(): ?int
+    {
+        return $this->defaultTtl;
+    }
+
     /**
-     * 資格情報が揃っているか（プラグインを動作させる最低条件）
+     * 資格情報が揃っているか（パージを動かす最低条件）
      */
     public function isCredentialed(): bool
     {
-        return $this->apiToken !== '' && $this->zoneId !== '';
+        return $this->apiToken !== '' && ($this->defaultZoneId !== '' || $this->zoneMap !== []);
     }
 
-    private static function readConfig(string $key, string $default = ''): string
+    /**
+     * 自動パージ用の Cache-Tag を付けるか（資格情報があり、自動パージがオフでないとき）
+     */
+    public function shouldTagResponses(): bool
     {
-        if (!function_exists('config')) {
-            return $default;
-        }
-        return config($key, $default);
+        return $this->isCredentialed() && $this->isAutoPurge();
     }
 }

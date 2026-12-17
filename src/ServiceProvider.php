@@ -4,13 +4,10 @@ namespace Acms\Plugins\CloudflareCache;
 
 use ACMS_App;
 use Acms\Plugins\CloudflareCache\Services\Cache\CacheManagerDecorator;
-use Acms\Plugins\CloudflareCache\Services\Config;
 use Acms\Plugins\CloudflareCache\Services\Header\CacheHeaderRewriter;
-use Acms\Plugins\CloudflareCache\Services\Purge\DryRunPurgeClient;
-use Acms\Plugins\CloudflareCache\Services\Purge\PurgeClientInterface;
-use Acms\Plugins\CloudflareCache\Services\Purge\PurgeQueue;
+use Acms\Plugins\CloudflareCache\Services\Plugin;
+use Acms\Plugins\CloudflareCache\Services\Purge\FailureNotice;
 use Acms\Services\Cache\CacheTypeRegistry;
-use Acms\Services\Common\HookFactory;
 use Acms\Services\Common\InjectTemplate;
 use Acms\Services\Container;
 use Acms\Services\Facades\Cache;
@@ -45,9 +42,16 @@ class ServiceProvider extends ACMS_App
     public $menu = 'cloudflare_cache_index';
 
     /**
+     * 同じリクエストで実行した緊急パージの結果（設定画面に表示する）
+     *
+     * @var array{success: bool, message: string}|null
+     */
+    public static ?array $lastPurge = null;
+
+    /**
      * @var string
      */
-    public $desc = 'CMS のページキャッシュ削除に追随して、Cloudflare のキャッシュを削除します。';
+    public $desc = 'Cloudflare 向けのキャッシュヘッダー（エントリー詳細とそれ以外で CDN の TTL を分ける）と、キャッシュの削除（自動・緊急）を扱います。';
 
     /**
      * サービスの初期処理（リクエストのたびに呼ばれるため登録だけを行う）
@@ -58,51 +62,26 @@ class ServiceProvider extends ACMS_App
     {
         $this->registerAdminPage();
 
-        // 試作（PoC）: キャッシュヘッダーの書き換え。資格情報がなくても動く。
-        // TTL は試作用に .env の CLOUDFLARE_CACHE_ENTRY_TTL / CLOUDFLARE_CACHE_DEFAULT_TTL（未設定なら本体の s-maxage のまま）
-        $entryTtl = env('CLOUDFLARE_CACHE_ENTRY_TTL');
-        $defaultTtl = env('CLOUDFLARE_CACHE_DEFAULT_TTL');
-        (new CacheHeaderRewriter(
-            ctype_digit($entryTtl) ? (int) $entryTtl : null,
-            ctype_digit($defaultTtl) ? (int) $defaultTtl : null
-        ))->register();
+        $config = Plugin::config();
 
-        $config = Config::createFromEnvironment(function (): string {
-            return $this->defaultHost();
-        });
-        if (!$config->isCredentialed()) {
-            // .env に API Token / Zone ID が未設定の間は何もしない（安全側）
-            return;
-        }
-        if (!$config->isAutoPurge()) {
+        // キャッシュヘッダーの書き換えと Cache-Tag の付与（資格情報がなくてもヘッダー制御は動く）
+        (new CacheHeaderRewriter($config))->register();
+
+        if (!$config->isCredentialed() || !$config->isAutoPurge()) {
+            // .env に API Token / Zone ID が未設定、または自動パージがオフのときは削除の捕捉をしない
             return;
         }
 
-        $queue = new PurgeQueue($config, $this->createClient($config));
+        $queue = Plugin::queue($config);
 
         // ページキャッシュ削除の全経路（管理画面のキャッシュクリア・POST 後の自動クリア・
         // 予約公開/掲載終了・cron の ClearScript）を漏れなく捕捉するため、Hook ではなく
         // 'cache' サービス自体をデコレータへ差し替える
         if (!$this->swapCacheService(new CacheManagerDecorator($queue, $this->cacheTypeRegistry()))) {
             if (class_exists('AcmsLogger')) {
-                \AcmsLogger::warning('Cloudflare Cache: cache サービスの差し替えに失敗したため無効化しました');
+                \AcmsLogger::warning('Cloudflare Cache: cache サービスの差し替えに失敗したため、自動パージを無効化しました');
             }
-            return;
         }
-
-        // Cache-Tag レスポンスヘッダの付与（タグパージ用）。発火には HOOK_ENABLE=1 が必要
-        HookFactory::singleton()->attach('CloudflareCacheHook', new Hook($config));
-    }
-
-    /**
-     * パージ用クライアントを作る
-     *
-     * TODO: Cloudflare API を呼ぶクライアントと、429 時の保存・再送を実装する（docs/requirements.md 4.4）。
-     * それまでは設定に関わらず dry-run（ログ出力のみ）で動作する。
-     */
-    private function createClient(Config $config): PurgeClientInterface
-    {
-        return new DryRunPurgeClient();
     }
 
     /**
@@ -115,8 +94,22 @@ class ServiceProvider extends ACMS_App
         }
         Twig::addTemplatePath(PLUGIN_LIB_DIR . 'CloudflareCache/template', 'cloudflare-cache');
         $inject = InjectTemplate::singleton();
+        // 描画は POST モジュール（緊急パージ）の実行後に行われるため、その結果をここで渡せる
         $inject->add('admin-main', static function (): string {
-            return Twig::renderTemplate('@cloudflare-cache/admin/main.twig');
+            // 同じリクエストで設定を保存した直後でも新しい値を表示するため、読み直す
+            Plugin::reset();
+            $config = Plugin::config();
+            $siteMap = Plugin::siteMap();
+            $isRootBlog = BID === RBID;
+            return Twig::renderTemplate('@cloudflare-cache/admin/main.twig', [
+                'cf_is_root_blog' => $isRootBlog,
+                'cf_credentialed' => $config->isCredentialed(),
+                'cf_dry_run' => $config->isDryRun(),
+                'cf_site_hosts' => $siteMap->siteHosts(),
+                'cf_blog_scope' => $siteMap->blogTarget(BID),
+                'cf_failure' => $isRootBlog ? FailureNotice::createDefault()->read() : null,
+                'cf_purge' => self::$lastPurge,
+            ]);
         });
         $inject->add('admin-topicpath', PLUGIN_DIR . 'CloudflareCache/template/admin/topicpath.html');
     }
@@ -132,18 +125,6 @@ class ServiceProvider extends ACMS_App
         }
         $registry = $container->make('cache.types');
         return $registry instanceof CacheTypeRegistry ? $registry : null;
-    }
-
-    /**
-     * 対象ホスト名が未設定のときに使う、現在のブログのドメイン
-     */
-    private function defaultHost(): string
-    {
-        if (!defined('BID') || !class_exists('ACMS_RAM')) {
-            return '';
-        }
-        $domain = \ACMS_RAM::blogDomain(BID);
-        return is_string($domain) ? strtolower($domain) : '';
     }
 
     /**
