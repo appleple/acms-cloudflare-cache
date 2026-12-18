@@ -2,6 +2,19 @@
 
 a-blog cms を Cloudflare で配信するときの、キャッシュヘッダーとキャッシュの削除（パージ）を扱う拡張アプリです。
 
+## 動作環境
+
+- a-blog cms: Ver. 3.2.24 以降の 3.2.x（3.3 以降は未検証）
+- PHP: 8.1 – 8.5（8.6 以降は未検証）
+- cURL（PHP Extension。Cloudflare API を呼ぶときに使う）
+- 対象サイトが Cloudflare でプロキシされていること
+
+## ダウンロード
+
+[Cloudflare Cache](https://github.com/appleple/acms-cloudflare-cache/releases/latest/download/CloudflareCache.zip)
+
+zip を展開し、`CloudflareCache` ディレクトリを `extension/plugins/` に設置します。そのあとの順番は「[導入の手順](#導入の手順)」を参照してください。
+
 ## できること
 
 ### 1. キャッシュヘッダーの制御
@@ -59,11 +72,6 @@ CMS が「キャッシュしてよい」と判断したページ（ログイン�
 - エントリー詳細に表示する新着一覧・ランキング・前後リンクは、エントリーの TTL の間古いままです
 
 > CMS の「投稿時のキャッシュクリア対象」の既定値は `all` です。自動パージを「すべて」にすると、エントリーを保存するたびにホスト名単位で全ページが消え、ヒット率が下がります。
-
-## 動作要件
-
-- a-blog cms 3.2.24 以上 / PHP 8.1 以上 / ext-curl
-- 対象サイトが Cloudflare でプロキシされていること
 
 ## 設定
 
@@ -199,5 +207,10 @@ ACMS_ROOT=/path/to/ablogcms composer check
 
 ```bash
 composer package             # build/CloudflareCache.zip を生成（GitHub では v* タグの push で Release に自動添付）
-composer release:patch       # bump + コミット + v* タグ作成（push は手動）
+composer release:patch       # bump + コミット + v* タグ作成（minor / major も利用可能。push は手動）
+git push --follow-tags       # release.yml がタグと $version の一致を確かめ、zip を GitHub Release に公開
 ```
+
+## ライセンス
+
+MIT License（[LICENSE](LICENSE)）
