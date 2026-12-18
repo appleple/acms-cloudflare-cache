@@ -108,11 +108,14 @@ composer install
 ```
 
 ```bash
-ln -s /path/to/cloudflare-cache/src /path/to/ablogcms/extension/plugins/CloudflareCache
+# a-blog cms + MySQL を Docker で起動し、src/ を extension/plugins/CloudflareCache としてマウントする
+docker compose up -d --wait
+docker compose exec -T acms bash -lc "cd /workspace && composer check"
 ```
 
+既存の a-blog cms に配置して試す場合は、`src/` を `extension/plugins/CloudflareCache` としてシンボリックリンクするか複製します。手元の環境でテスト・静的解析を行う場合は、`ACMS_ROOT` で本体のルートを指定し、コアのパスは `phpstan.neon`（gitignore 済み）で上書きします。
+
 ```bash
-# ACMS_ROOT は a-blog cms 本体のルート。コアのパスは phpstan.neon（gitignore 済み）で上書きする
 ACMS_ROOT=/path/to/ablogcms composer check
 ```
 
@@ -121,6 +124,6 @@ ACMS_ROOT=/path/to/ablogcms composer check
 バージョンの正は `src/ServiceProvider.php` の `$version` です。
 
 ```bash
-composer package             # build/CloudflareCache.zip を生成
+composer package             # build/CloudflareCache.zip を生成（GitHub では v* タグの push で Release に自動添付）
 composer release:patch       # bump + コミット + v* タグ作成（push は手動）
 ```
