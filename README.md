@@ -4,7 +4,7 @@ a-blog cms を Cloudflare で配信するときの、キャッシュヘッダー
 
 ## 動作環境
 
-- a-blog cms: Ver. 3.2.24 以降の 3.2.x（3.3 以降は未検証）
+- a-blog cms: Ver. 3.2.24 以降の 3.2.x（3.3 以降は未検証）。**Ver. 3.2.41 以降を推奨**（3.2.40 以前では、フォームなどのページに `no-store` が付かず、キャッシュされる場合があります）
 - PHP: 8.1 – 8.5（8.6 以降は未検証）
 - cURL（PHP Extension。Cloudflare API を呼ぶときに使う）
 - 対象サイトが Cloudflare でプロキシされていること
