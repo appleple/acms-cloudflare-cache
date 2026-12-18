@@ -163,14 +163,6 @@ curl -sI https://example.com/ | grep -i -e cache-control -e cf-cache-status
 
 オリジンが返す生のヘッダーを見たいときは、URL にクエリ文字列を付けて（例: `https://example.com/?nocache=1`）Cloudflare のキャッシュを外します。
 
-### Xアクセラレータ対策の .htaccess があるサイト
-
-XServer の Xアクセラレータ対策として、`.htaccess` で `s-maxage` を `Cloudflare-CDN-Cache-Control` に付け替えているサイトでは、その設定はこの拡張アプリで不要になります。外した場合は、拡張アプリを止めるときに戻してください。戻さないと Xアクセラレータが HTML をキャッシュします。
-
-### 元に戻す
-
-拡張アプリを無効化すれば、CMS の元のヘッダーに戻ります。
-
 ### 運用するときの注意
 
 - テンプレートや共通部分（ヘッダー・フッターなど）の変更は自動では消えません。「サイト全体のキャッシュを削除」を使ってください
