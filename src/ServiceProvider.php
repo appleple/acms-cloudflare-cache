@@ -19,7 +19,7 @@ class ServiceProvider extends ACMS_App
     /**
      * @var string
      */
-    public $version = '0.1.0';
+    public $version = '0.1.1';
 
     /**
      * @var string

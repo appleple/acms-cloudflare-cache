@@ -153,7 +153,8 @@ Cloudflare は既定では HTML をキャッシュしません。Cache Rules に
 2. ルートブログの「Cloudflare Cache 設定」で **dry-run を ON** にし、TTL は空のまま保存する
 3. `.env` に `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ZONE_ID` を書く
 4. エントリーを保存し、監査ログに「Cloudflare Cache (dry-run): タグを指定して削除します」と `{"tags":["eid-N"]}` が出ることを確かめる
-5. dry-run を OFF にしてエントリーを保存し、監査ログに「Cloudflare Cache: キャッシュの削除を依頼しました」が出ることを確かめる
+5. dry-run を OFF にしてエントリーを保存し、そのエントリーの次のアクセスが `cf-cache-status: MISS` になり、監査ログに失敗（warning「Cloudflare Cache: キャッシュの削除に失敗しました」）が出ていないことを確かめる
+   - 削除に成功したときの記録「Cloudflare Cache: キャッシュの削除を依頼しました」は info レベルです。info を保存しないエディション（スタンダードエディションなど）では監査ログに残りません
 6. エントリー詳細の TTL を短め（例: 3600）から始め、問題がなければ長く（例: 86400）する
 
 マルチブログでは、各ブログで CMS の「コンフィグ ＞ キャッシュ設定」のクライアントキャッシュの有効時間（1 以上）が必要です。0 のブログでは設定画面に警告が出ます（[マルチブログ](#マルチブログ)）。
@@ -170,6 +171,16 @@ curl -sI https://example.com/ | grep -i -e cache-control -e cf-cache-status
 ```
 
 オリジンが返す生のヘッダーを見たいときは、URL にクエリ文字列を付けて（例: `https://example.com/?nocache=1`）Cloudflare のキャッシュを外します。
+
+### 監査ログに残るもの
+
+| 場面 | レベル | 内容 |
+|---|---|---|
+| dry-run | 注意（notice） | 「Cloudflare Cache (dry-run): …を指定して削除します」と、送るはずだったタグ・ホスト名など |
+| 削除の依頼に成功 | 情報（info） | 「Cloudflare Cache: キャッシュの削除を依頼しました」（info を保存しないエディションでは残らない） |
+| 削除に失敗（回数制限・認証エラー・通信エラーなど） | 警告（warning） | 「Cloudflare Cache: キャッシュの削除に失敗しました」と理由。設定画面にも「未反映のパージがあります」と出る |
+
+成功の記録を info にしているのは、更新の多いサイトで監査ログが埋もれないようにするためです。
 
 ### 運用するときの注意
 

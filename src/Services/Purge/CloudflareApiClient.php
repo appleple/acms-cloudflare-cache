@@ -6,7 +6,9 @@ namespace Acms\Plugins\CloudflareCache\Services\Purge;
  * Cloudflare API（POST /zones/{zone_id}/purge_cache）でキャッシュを削除するクライアント
  *
  * - 認証は API Token（Bearer）。権限は Zone > Cache Purge のみを想定
- * - 結果はログに残す（成功は notice、失敗は warning）。API Token はログに出さない
+ * - 結果はログに残す（成功は info、失敗は warning）。API Token はログに出さない
+ *   成功を info にしているのは、更新の多いサイトで監査ログが埋もれないようにするため（スタンダードエディションでは info は保存されない）。
+ *   失敗は warning で残し、設定画面の「未反映のパージ」でも知らせる
  * - 例外は外へ投げず、失敗は PurgeResult で返す（シャットダウン中・画面表示中に呼ばれるため）
  */
 class CloudflareApiClient implements PurgeClientInterface
@@ -83,7 +85,7 @@ class CloudflareApiClient implements PurgeClientInterface
         if (!$result->success) {
             return $this->fail($kind, $items, $result);
         }
-        $this->log('notice', 'Cloudflare Cache: キャッシュの削除を依頼しました', ['kind' => $kind, 'items' => $items]);
+        $this->log('info', 'Cloudflare Cache: キャッシュの削除を依頼しました', ['kind' => $kind, 'items' => $items]);
         return $result;
     }
 
@@ -167,7 +169,6 @@ class CloudflareApiClient implements PurgeClientInterface
             \AcmsLogger::warning($message, $context);
             return;
         }
-        // スタンダードエディションでは info は保存されないため notice で残す
-        \AcmsLogger::notice($message, $context);
+        \AcmsLogger::info($message, $context);
     }
 }
