@@ -9,7 +9,7 @@
 
   ServiceProvider から渡す変数:
     cf_is_root_blog（ルートブログの画面か）/ cf_credentialed / cf_dry_run
-    cf_site_hosts（サイト全体のホスト名）/ cf_blog_scope（このブログの削除範囲）
+    cf_site_hosts（サイト全体のホスト名）/ cf_blog_scope（このブログの削除範囲）/ cf_client_cache（このブログの本体のクライアントキャッシュの秒数）
     cf_failure（未反映の記録。ルートブログの画面のみ）/ cf_purge（緊急パージの結果）
 #}
 {% set config = acms_config({ blogId: BID }) %}
@@ -63,6 +63,15 @@
 </div>
 {% endif %}
 
+{% if cf_client_cache <= 0 %}
+<div role="alert" class="acms-admin-alert acms-admin-alert-warning acms-admin-alert-icon">
+  <span class="acms-admin-icon acms-admin-icon-attention acms-admin-alert-icon-before" aria-hidden="true"></span>
+  このブログは、CMS の「コンフィグ ＞ キャッシュ設定」のクライアントキャッシュの有効時間が 0（未設定）です。
+  CMS がキャッシュしない応答（no-store）を返すため、このブログではヘッダーの書き換えも Cloudflare でのキャッシュも行われません。
+  キャッシュさせる場合は、このブログのキャッシュ設定で有効時間（例: 600）を設定してください。
+</div>
+{% endif %}
+
 {% if cf_is_root_blog %}
 <form action="" method="post" class="js-adminSave acms-admin-form">
   <div class="js-acms_fix_marker acms_fix_bg">
@@ -83,6 +92,7 @@
         </div>
         <input type="hidden" name="config[]" value="cloudflare_cache_header" />
         <p class="acms-admin-text-helper acms-admin-margin-top-mini">s-maxage を Cloudflare 専用の Cloudflare-CDN-Cache-Control に移し、下の TTL でキャッシュさせます（XServer の Xアクセラレータなど、手前のキャッシュに HTML を保存させないためでもあります）。</p>
+        <p class="acms-admin-text-helper acms-admin-margin-top-mini"><strong>各ブログで、CMS の「コンフィグ ＞ キャッシュ設定」のクライアントキャッシュの有効時間（1 以上）が必要です。</strong>0 のブログでは CMS がキャッシュしない応答を返すため、この拡張アプリは何もしません。CMS のコンフィグは子ブログに引き継がれないので、子ブログにもまとめて設定する場合は「グローバル」設定のコンフィグセットを使ってください。</p>
       </td>
     </tr>
     {% for item in [

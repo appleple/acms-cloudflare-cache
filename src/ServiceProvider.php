@@ -107,6 +107,8 @@ class ServiceProvider extends ACMS_App
                 'cf_dry_run' => $config->isDryRun(),
                 'cf_site_hosts' => $siteMap->siteHosts(),
                 'cf_blog_scope' => $siteMap->blogTarget(BID),
+                // 本体のクライアントキャッシュ（cache_expire_client）が 0 のブログでは、本体が no-store を返すため何も書き換わらない
+                'cf_client_cache' => intval(config('cache_expire_client')),
                 'cf_failure' => $isRootBlog ? FailureNotice::createDefault()->read() : null,
                 'cf_purge' => self::$lastPurge,
             ]);
