@@ -191,7 +191,7 @@ curl -sI https://example.com/ | grep -i -e cache-control -e cf-cache-status
 ## 注意
 
 - cron（`cron/example.php` などの CLI 実行）では拡張アプリが読み込まれないため、cron の中でページキャッシュを消しても Cloudflare には反映されません
-- `header_register_callback()` は 1 リクエストに 1 つしか登録できません。同じ関数を使う別の拡張アプリとは併用できません
+- `header_register_callback()` は 1 リクエストに 1 つしか登録できません。同じ関数を使う別の拡張アプリとは併用できません。本体が同じ関数で行っている `X-Powered-By` の削除は、この拡張アプリが引き継いでいます
 - Cloudflare のパージではブラウザのキャッシュは消えません（ブラウザ向けの `max-age` は CMS の設定のまま 0 にしています）
 
 ## 開発

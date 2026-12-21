@@ -26,6 +26,9 @@ class CacheHeaderRewriter
 
     /**
      * header_register_callback() に登録する（書き換えることがない設定なら登録しない）
+     *
+     * header_register_callback() は 1 リクエストに 1 つしか登録できず、本体が Application::setConstant() で登録した
+     * コールバック（X-Powered-By の削除）を置き換えてしまう。そのため、本体の処理をここで引き継ぐ
      */
     public function register(): bool
     {
@@ -33,6 +36,8 @@ class CacheHeaderRewriter
             return false;
         }
         return header_register_callback(function (): void {
+            // 本体のコールバックの処理（書き換えの対象外や例外のときも消すため、書き換えより前に行う）
+            header_remove('X-Powered-By');
             try {
                 $this->apply();
             } catch (\Throwable $e) {
