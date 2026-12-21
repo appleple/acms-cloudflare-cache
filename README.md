@@ -4,7 +4,7 @@ a-blog cms を Cloudflare で配信するときの、キャッシュヘッダー
 
 ## 動作環境
 
-- a-blog cms: Ver. 3.2.24 以降の 3.2.x（3.3 以降は未検証）。**Ver. 3.2.41 以降を推奨**（3.2.40 以前では、フォームなどのページに `no-store` が付かず、キャッシュされる場合があります）
+- a-blog cms: Ver. 3.2.41 以降の 3.2.x（3.3 以降は未検証）
 - PHP: 8.1 – 8.5（8.6 以降は未検証）
 - cURL（PHP Extension。Cloudflare API を呼ぶときに使う）
 - 対象サイトが Cloudflare でプロキシされていること
@@ -29,7 +29,8 @@ CMS が「キャッシュしてよい」と判断したページ（ログイン�
 
 - `Cloudflare-CDN-Cache-Control` と `Cache-Tag` は Cloudflare だけが使い、訪問者には返りません
 - `s-maxage` を外すので、XServer の Xアクセラレータのような手前のキャッシュが HTML をキャッシュしなくなります
-- ヘッダー送出の直前（`header_register_callback()`）で書き換えるため、ページキャッシュから返すときも効きます。Hook は使わないので `HOOK_ENABLE` は不要です
+- 本体がキャッシュヘッダーを組み立てる処理（`response.header-builder`）を包んで書き換えるため、ページキャッシュから返すときも効きます。Hook は使わないので `HOOK_ENABLE` は不要です
+- 拡張アプリが読み込まれたあとの `no-store` の応答（ログイン中・フォームを含むページなど）には `Cloudflare-CDN-Cache-Control: no-store` を付けます（Basic 認証の失敗など、拡張アプリの読み込みより前に本体が返す応答には付きませんが、`Cache-Control: no-store` で Cloudflare にはキャッシュされません）
 - Cloudflare の Cache Rules は「オリジンのキャッシュ制御ヘッダーに従う」設定にしてください（[Cloudflare 側の準備](#cloudflare-側の準備)）
 
 ### 2. 自動パージ
@@ -191,7 +192,7 @@ curl -sI https://example.com/ | grep -i -e cache-control -e cf-cache-status
 ## 注意
 
 - cron（`cron/example.php` などの CLI 実行）では拡張アプリが読み込まれないため、cron の中でページキャッシュを消しても Cloudflare には反映されません
-- `header_register_callback()` は 1 リクエストに 1 つしか登録できません。同じ関数を使う別の拡張アプリとは併用できません
+- ページキャッシュから返すとき、別の拡張アプリが `beforeResponse` などで `header('Cache-Control: no-store')` を直接送っても、`Cloudflare-CDN-Cache-Control` の TTL は残ります（Cloudflare はこちらを優先します）。応答をキャッシュさせたくない拡張アプリは、本体の CSRF トークンの発行など、本体が no-store に切り替える仕組みを使ってください
 - Cloudflare のパージではブラウザのキャッシュは消えません（ブラウザ向けの `max-age` は CMS の設定のまま 0 にしています）
 
 ## 開発

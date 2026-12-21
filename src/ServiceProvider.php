@@ -19,7 +19,12 @@ class ServiceProvider extends ACMS_App
     /**
      * @var string
      */
-    public $version = '0.1.1';
+    public $version = '0.2.0';
+
+    /**
+     * 対応している本体の最低の版
+     */
+    public const MIN_CORE_VERSION = '3.2.41';
 
     /**
      * @var string
@@ -65,7 +70,10 @@ class ServiceProvider extends ACMS_App
         $config = Plugin::config();
 
         // キャッシュヘッダーの書き換えと Cache-Tag の付与（資格情報がなくてもヘッダー制御は動く）
-        (new CacheHeaderRewriter($config))->register();
+        $container = $this->container();
+        if ($container !== null && self::isSupportedCore()) {
+            (new CacheHeaderRewriter($config))->register($container);
+        }
 
         if (!$config->isCredentialed() || !$config->isAutoPurge()) {
             // .env に API Token / Zone ID が未設定、または自動パージがオフのときは削除の捕捉をしない
@@ -85,7 +93,7 @@ class ServiceProvider extends ACMS_App
     }
 
     /**
-     * 管理画面の設定ページ（Twig・Ver. 3.2.24 以降）を登録する
+     * 管理画面の設定ページ（Twig）を登録する
      */
     private function registerAdminPage(): void
     {
@@ -117,12 +125,21 @@ class ServiceProvider extends ACMS_App
     }
 
     /**
+     * 本体の DI コンテナ（Facade が保持しているもの）
+     */
+    private function container(): ?Container
+    {
+        $container = (new \ReflectionProperty(Facade::class, 'container'))->getValue();
+        return $container instanceof Container ? $container : null;
+    }
+
+    /**
      * 本体のキャッシュ種別レジストリ（3.2.42 以降の 'cache.types'）。それ以前の本体では null
      */
     private function cacheTypeRegistry(): ?CacheTypeRegistry
     {
-        $container = (new \ReflectionProperty(Facade::class, 'container'))->getValue();
-        if (!$container instanceof Container || !$container->exists('cache.types')) {
+        $container = $this->container();
+        if ($container === null || !$container->exists('cache.types')) {
             return null;
         }
         $registry = $container->make('cache.types');
@@ -137,8 +154,8 @@ class ServiceProvider extends ACMS_App
      */
     private function swapCacheService(CacheManagerDecorator $decorator): bool
     {
-        $container = (new \ReflectionProperty(Facade::class, 'container'))->getValue();
-        if (!$container instanceof Container) {
+        $container = $this->container();
+        if ($container === null) {
             return false;
         }
         $container->bind('cache', static function () use ($decorator): CacheManagerDecorator {
@@ -158,7 +175,20 @@ class ServiceProvider extends ACMS_App
     public function checkRequirements()
     {
         return function_exists('curl_init')
-            && version_compare(PHP_VERSION, '8.1.0', '>=');
+            && version_compare(PHP_VERSION, '8.1.0', '>=')
+            && self::isSupportedCore();
+    }
+
+    /**
+     * 対応している本体の版か
+     *
+     * Ver. 3.2.40 以前は、ページキャッシュから返すときに CSRF トークンを埋め込んでも no-store へ上書きしないため、
+     * Cloudflare-CDN-Cache-Control の TTL が残り、トークン入りの応答が Cloudflare にキャッシュされうる
+     */
+    public static function isSupportedCore(): bool
+    {
+        $version = defined('VERSION') ? constant('VERSION') : null;
+        return is_string($version) && version_compare($version, self::MIN_CORE_VERSION, '>=');
     }
 
     /**

@@ -3,71 +3,114 @@
 namespace Acms\Plugins\CloudflareCache\Services\Header;
 
 use Acms\Plugins\CloudflareCache\Services\Config;
+use Acms\Services\Container;
+use Acms\Services\Response\HeaderBuilder;
 
 /**
  * 本体が「共有キャッシュに載せてよい」と判断した応答のキャッシュヘッダーを、Cloudflare 向けに書き換える
  *
- * header_register_callback() でヘッダー送出の直前に呼ばれるため、本体の処理順や版
- * （通常の表示・ページキャッシュから返す場合）に依存せずに書き換えられる。Hook を使わないので HOOK_ENABLE も不要。
+ * 本体の 'response.header-builder'（HeaderBuilder）を CloudflareHeaderBuilder で包み、本体が組み立てたヘッダー配列を
+ * 送出前に書き換える（通常の表示とページキャッシュから返す場合の両方が HeaderBuilder を通る）。
+ * header_register_callback() は 1 リクエストに 1 つしか登録できず、本体の X-Powered-By の削除を上書きしてしまうため使わない。
  *
  * - 対象は Cache-Control に public と、s-maxage か 1 以上の max-age がある応答だけ（本体が 200・非 POST・非ログイン・
- *   セッション非依存と判断したもの）。no-store の応答（ログイン中・フォーム・404 など）には触れない
+ *   セッション非依存と判断したもの）
  * - 本体の「ブラウザキャッシュ無効」をオフにした場合（public, max-age=N・s-maxage なし）は、Cache-Control はそのままにして
  *   Cloudflare-CDN-Cache-Control だけを付ける
  * - ヘッダー制御が有効なら、s-maxage を Cache-Control から外し（XServer の Xアクセラレータ等にキャッシュさせない）、
  *   Cloudflare 専用の Cloudflare-CDN-Cache-Control に移す。エントリー詳細（EID あり）だけ TTL を変えられる
+ * - ヘッダー制御が有効なら、no-store の応答には Cloudflare-CDN-Cache-Control: no-store を付ける（ページキャッシュから返す際に
+ *   CSRF トークンのため no-store で上書きされた場合も、先に送った Cloudflare-CDN-Cache-Control を残さない）
  * - 自動パージが有効なら、Cache-Tag（bid-N / eid-N）を付ける。Cloudflare はこのヘッダーを訪問者に返さない
  */
 class CacheHeaderRewriter
 {
+    public const CONTAINER_OWNER = 'CloudflareCache';
+
+    private const HEADER_BUILDER = 'response.header-builder';
+
+    private const RESPONSE = 'response';
+
     public function __construct(private Config $config)
     {
     }
 
     /**
-     * header_register_callback() に登録する（書き換えることがない設定なら登録しない）
+     * 本体の HeaderBuilder を CloudflareHeaderBuilder で包む（書き換えることがない設定なら何もしない）
      */
-    public function register(): bool
+    public function register(Container $container): bool
     {
         if (!$this->config->isHeaderControl() && !$this->config->shouldTagResponses()) {
             return false;
         }
-        return header_register_callback(function (): void {
-            try {
-                $this->apply();
-            } catch (\Throwable $e) {
-                // ヘッダー送出の直前のため、失敗しても本体の応答はそのまま返す
-            }
-        });
+        if (!$container->exists(self::HEADER_BUILDER)) {
+            return false;
+        }
+        $container->extend(self::HEADER_BUILDER, function (object $inner): object {
+            return $inner instanceof HeaderBuilder ? new CloudflareHeaderBuilder($inner, $this) : $inner;
+        }, ['owner' => self::CONTAINER_OWNER]);
+        // プラグインの初期化より前に Emitter（'response'）が解決済みだと、包む前の HeaderBuilder を持ったままになるため作り直させる
+        if ($container->exists(self::RESPONSE)) {
+            $container->forgetInstance(self::RESPONSE);
+        }
+        return true;
     }
 
     /**
-     * 送出予定のヘッダーを書き換える
+     * 本体が組み立てたヘッダー配列を書き換える（純粋関数）
+     *
+     * @param string[] $headers 'Name: value' 形式のヘッダー
+     * @return string[]
      */
-    public function apply(): void
+    public function transform(array $headers, int $blogId, int $entryId): array
     {
-        $blogId = defined('BID') ? BID : 0;
-        $entryId = defined('EID') ? (int) EID : 0;
-        $result = $this->rewrite(headers_list(), $blogId, $entryId);
+        if ($this->isNoStore($headers)) {
+            if ($this->config->isHeaderControl()) {
+                $headers[] = 'Cloudflare-CDN-Cache-Control: no-store';
+            }
+            return $headers;
+        }
+        $result = $this->rewrite($headers, $blogId, $entryId);
         if ($result === null) {
-            return;
+            return $headers;
         }
         if ($result['cacheControl'] !== null) {
-            header_remove('Cache-Control');
-            header('Cache-Control: ' . $result['cacheControl']);
+            foreach ($headers as $i => $header) {
+                if (stripos($header, 'Cache-Control:') === 0) {
+                    $headers[$i] = 'Cache-Control: ' . $result['cacheControl'];
+                }
+            }
         }
         if ($result['cdnCacheControl'] !== null) {
-            header('Cloudflare-CDN-Cache-Control: ' . $result['cdnCacheControl']);
+            $headers[] = 'Cloudflare-CDN-Cache-Control: ' . $result['cdnCacheControl'];
         }
         if ($result['cacheTag'] !== null) {
-            header('Cache-Tag: ' . $result['cacheTag']);
+            $headers[] = 'Cache-Tag: ' . $result['cacheTag'];
         }
+        return array_values($headers);
+    }
+
+    /**
+     * @param string[] $headers
+     */
+    private function isNoStore(array $headers): bool
+    {
+        foreach ($headers as $header) {
+            if (stripos($header, 'Cache-Control:') !== 0) {
+                continue;
+            }
+            $directives = array_map('trim', explode(',', strtolower(substr($header, strlen('Cache-Control:')))));
+            if (in_array('no-store', $directives, true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
      * 書き換え後のヘッダー値を求める（純粋関数）
      *
-     * @param string[] $headers headers_list() の結果
+     * @param string[] $headers 'Name: value' 形式のヘッダー
      * @return array{cacheControl: string|null, cdnCacheControl: string|null, cacheTag: string|null}|null
      *   キャッシュ可の応答でないときは null。各値が null のヘッダーは変更しない
      */
